@@ -46,7 +46,6 @@ To build the project and run the tests you only need:
 No separate simulator is needed: ChiselTest uses Treadle a simulator that runs inside JVM.
 
 ## Running the project
-TODO
 
 ### Running the tests
 Run all tests from the root of the repository:
@@ -70,10 +69,46 @@ sbt 2 keeps a server running in the background, and the server keeps the environ
 The test files are in `src/test/scala`. Each module has its own test file named after it, for example `SubBytesSpec` for `SubBytes`, `AESDecryptSpec` for `AESDecrypt` and `AESCFBSpec` for `AESCFB`. `AESSpec` tests `KeyExpansion` and `AESEncrypt` together, and `AESReference.scala` holds the software models and the reader for the NIST files.
 
 ### Generating Verilog
-TODO
+By running the project using `sbt run`, a system verilog file is generated, with the chosen key size and operating mode.
+
+The project is run by
+```
+sbt run <key size> <operating mode> <frequency> <baud rate>
+```
+The key size and operating mode are required, and accepted inputs are
+
+Key size:
+- 128
+- 192
+- 256
+
+Operating modes:
+- ECB
+- CFB
+- CBC8
+- CBC128
+- OFB
+
+The frequency and Baud rate are optional values, that are at standard set to 100MHz and 115200 respectively. These standard values are also used if the input for the frequency and Baud rate are input as less than one.
+
+When using a Basys 3 board, we found that we needed to divide the clock by 4 to get a 25MHz clock. Out input to generate a verilog file for AES-128 operating in ECB mode, suitable for use on the Basys 3 board was thus
+```
+sbt run 128 ECB 25000000 38400
+```
+
+The divide by 4 clock divider was implemented in system verilog, and used as the clock input to the generated system verilog code. The clock divider is not provided here, as its relevance is dependent on the FPGA specifics.
 
 ### Running on the FPGA
-TODO
+Using the verilog file, synthesize and implement it on an FPGA of your choice, using a tool such as Vivado. The only input and output required by the generated verilog module, is the `clock` and the 1 bit input/outputs for the UART, `io_txd` and `io_rxd`.
+
+To send data to the FPGA, we have defined the following protocol
+| Field | Size | Description |
+|---|---:|---|
+| Header | 1 byte | Operation type: `0x00` for encryption or `0x01` for decryption. |
+| NumberOfStates | 4 bytes | Total number of 128-bit AES states to be transmitted. |
+| Key | 16, 24, or 32 bytes | Encryption key. The size is determined by the AES key size configured in the Chisel generator (AES-128, AES-192, or AES-256). |
+| IV (optional) | 16 bytes | Initialization Vector used for modes other than ECB. Omitted when using ECB mode. |
+| Data | n * 16 bytes | Input data to be encrypted or decrypted, where n is the value specified by `NumberOfStates`. |
 
 ## Implementation details
 ### Overview
@@ -135,16 +170,7 @@ FIPS-197 also describes an Equivalent Inverse Cipher, which keeps the same order
 Besides the NIST files, one test connects `KeyExpansion`, `AESEncrypt` and `AESDecrypt` in a row and checks that random blocks come out unchanged for all three key sizes.
 
 ### Operating modes
-The cores only encrypt or decrypt one 128-bit block at a time. To use AES on longer messages a mode of operation is needed, which says how the blocks are connected to each other. NIST SP 800-38A [^4] describes the modes, and we implemented ECB, CBC, CFB and OFB.
 
-Every mode (except ECB) is its own module built around the cores, and they all have the same kind of interface. `key` and `iv` are inputs that have to stay the same during a message, the data goes in and out with ready/valid, and every block has a `first` flag which starts a new message from the IV. CBC and CFB also have a `decrypt` input. OFB doesn't need one, since encrypting and decrypting is the same operation there.
-
-| Mode | Module | Cores used | Block / segment size |
-|---|---|---|---|
-| ECB | `AES` / `AESDecrypt` | encrypt or decrypt | 128 bits |
-| CBC | `AESCBC` | encrypt and decrypt | 128 bits |
-| CFB | `AESCFB` | only encrypt | 8 or 128 bits |
-| OFB | `AESOFB` | only encrypt | 128 bits |
 #### ECB
 ECB (Electronic Codebook) is AES without a mode around it: every 128-bit block is encrypted on its own with the same key. There is no separate ECB module, the cores are used directly (`AES` is `KeyExpansion` and `AESEncrypt` together).
 
@@ -210,10 +236,10 @@ The other inputs, like `key`, `iv` and `decrypt`, are normal inputs and are not 
 The mode modules use the same handshake. Their `in.bits` has the data block and the `first` flag, and `out.bits` is the result. Inside, they mostly pass the handshake on to the core. `AESCBC` sends it to the encryption or the decryption core, depending on `decrypt`.
 
 ### UART
-TODO
+The UART implementation is the one provided in Martin Schoeberl's [Chisel book](https://www.imm.dtu.dk/~masca/chisel-book.html).
 
 ### Controller
-TODO
+The controller instantiates the correct AES module, depending on the provided key size and operating mode, and connects these to registers storing the received values from the UART. The controller also acts a state machine, interpreting the data received via the UART.
 
 ## Testing
 All modules tested in simulation with ChiselTest and ScalaTest.
@@ -228,22 +254,28 @@ The NIST Monte Carlo tests chain 1000 encryptions per record, so a single wrong 
 All tests run on GitHub Actions with `sbt test`. The whole suite takes about 20 minutes, mostly because the simulator calculates every signal again in every clock cycle, also `KeyExpansion`, even when the key does not change.
 
 ## Results
-TODO
+From our extensive test suite, we know that the encryption and decryption works as detailed in the relevant specifications. By testing on an FPGA, we also know that we are able to send data back and forth to do the encryption on the FPGA. While the need to divide the clock is not ideal, we are overall satisfied with the project.
 
 ### Resource usage
-TODO
-
-### Timing and throughput
-TODO
+Using the Vivado synthesis tool we obtained the following number of Look Up Tables used for each generated file:
+|  | ECB | CBC | CFB8 | CFB128 | OFB |
+|---|---:|---:|---:|---:|---:|
+| AES-128 | 5475 | 5865 | 4068 | 4224 | 4223 |
+| AES-192 | 5306 | 5836 | 3952 | 4108 | 4107 |
+| AES-256 | 6103 | 6623 | 4699 | 4857 | 4854 |
 
 ## Agile development process
-TODO
+We built the design step by step. First, we made each AES operation separately, like ShiftRows, SubBytes, MixColumns, AddRoundKey and their inverse versions. We also tested each module on its own to make sure everything worked correctly. After that, we connected all the modules to create the full encryption and decryption cores. In the end, we added the different operating modes one by one.
+
+We use GitHub CI to run all tests every time someone pushes new code or creates a pull request. This helps us find problems quickly. Bigger features, like key expansion and OFB mode, were made on seperate branches and merged later when they were ready.
+
+Instead of writing fixed hardware, we created generators with different parameters. This allowed us to use the same code for all AES versions and test different configurations more easily. We also made the simulation faster, by putting the S-box into one constant, the tests became around 400 times faster.
 
 ## Use of AI/LLM tools
 Generative AI tools (Claude Code, ChatGPT) were used as a coding assistant and technical advisor, for example to explain parts of AES specification and suggest Chisel constructs. LLMs were used to assist in writing this README. All AI generated suggestions and text were reviewed and verified first by the group members.
 
 ## Remaining uncertainties and future work
-TODO
+The clock division could be implemented in Chisel, to allow for a specification of the provided clock, and required clock or clock division. This would allow for all of the functionality to be generated. But for the purposes of this project we found it easier to write the clockdivider by hand.
 
 ## Sources
 [^1]: National Institute of Standards and Technology (NIST). Advanced Encryption Standard (AES). [DOI](https://doi.org/https://doi.org/10.6028/NIST.FIPS.197-upd1)

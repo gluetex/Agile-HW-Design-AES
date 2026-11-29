@@ -16,6 +16,7 @@ class AESSpec extends AnyFlatSpec
 
   //Send one block in, wait for the result and take it
   def encrypt(dut: AES, block: BigInt): BigInt = {
+    dut.io.decrypt.poke(false.B)
     dut.io.out.ready.poke(true.B)
     dut.io.in.bits.poke(block.U(128.W))
     dut.io.in.valid.poke(true.B)
@@ -57,6 +58,7 @@ class AESSpec extends AnyFlatSpec
     (256, "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f", "00112233445566778899aabbccddeeff", "8ea2b7ca516745bfeafc49904b496089"))) {
     "AES" should s"encrypt the FIPS-197 example with a $keySize bit key $key" in {
       test(new AES(keySize)) { dut =>
+        dut.io.decrypt.poke(false.B)
         pokeKey(dut, hexToBytes(key))
         assert(encrypt(dut, hex(pt)) == hex(ct))
       }
@@ -69,6 +71,7 @@ class AESSpec extends AnyFlatSpec
     it should "match the JDK AES for random keys and plaintexts" in {
       test(new AES(keySize)) { dut =>
         forAll(bytesGen(keySize / 8), bytesGen(16), minSuccessful(100)) { (key, pt) =>
+          dut.io.decrypt.poke(false.B)
           pokeKey(dut, key)
           val ct = encrypt(dut, bytesToBigInt(pt))
           assert(bigIntToBytes(ct, 16) == encryptJdk(key, pt))
@@ -78,7 +81,10 @@ class AESSpec extends AnyFlatSpec
 
     for (name <- nistFiles) {
       it should s"pass the NIST AESAVS ECB $name test vectors" in {
-        test(new AES(keySize))(dut => runNistFile(dut, s"ECB$name$keySize.rsp"))
+        test(new AES(keySize)) {dut =>
+          dut.io.decrypt.poke(false.B)
+          runNistFile(dut, s"ECB$name$keySize.rsp")
+        }
       }
     }
   }
