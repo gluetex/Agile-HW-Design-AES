@@ -187,7 +187,11 @@ TODO
 TODO
 
 ## Agile development process
-TODO
+We built the design step by step. First, we made each AES operation separately, like ShiftRows, SubBytes, MixColumns, AddRoundKey and their inverse versions. We also tested each module on its own to make sure everything worked correctly. After that, we connected all the modules to create the full encryption and decryption cores. In the end, we added the different operating modes one by one.
+
+We use GitHub CI to run all tests every time someone pushes new code or creates a pull request. This helps us find problems quickly. Bigger features, like key expansion and OFB mode, were made on seperate branches and merged later when they were ready.
+
+Instead of writing fixed hardware, we created generators with different parameters. This allowed us to use the same code for all AES versions and test different configurations more easily. We also made the simulation faster, by putting the S-box into one constant, the tests became around 400 times faster.
 
 ## Use of AI/LLM tools
 Generative AI tools were used as a coding assistant and technical advisor, for example to explain parts of AES specification and suggest Chisel constructs. All AI generated sugestions were reviewed first by the group members.
