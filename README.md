@@ -240,7 +240,7 @@ TODO
 TODO
 
 ## Use of AI/LLM tools
-Generative AI tools were used as a coding assistant and technical advisor, for example to explain parts of AES specification and suggest Chisel constructs. All AI generated sugestions were reviewed first by the group members.
+Generative AI tools (Claude Code, ChatGPT) were used as a coding assistant and technical advisor, for example to explain parts of AES specification and suggest Chisel constructs. LLMs were used to assist in writing this README. All AI generated suggestions and text were reviewed and verified first by the group members.
 
 ## Remaining uncertainties and future work
 TODO
