@@ -31,10 +31,10 @@ The key features are outlined below, in no particular order:
 
 ## Dependencies
 To build the project and run the tests you only need:
-- **Java (JDK) 17 or newer**. GitHub Actions uses Temurin 17, and we also used Temurin 21 locally.
-- **sbt**, the Scala build tool. The project uses sbt 2.0.8, which the sbt launcher downloads by itself.
+- **Java (JDK) 17 or newer**. GitHub Actions uses Temurin 17, and Temurin 21 used locally.
+- **sbt**, the Scala build tool. The project uses sbt 2.0.8.
 
-Everything else is downloaded by sbt the first time the project is built, with the versions set in `build.sbt`:
+
 
 | Library | Version | Used for |
 |---|---|---|
@@ -43,7 +43,7 @@ Everything else is downloaded by sbt the first time the project is built, with t
 | ChiselTest | 6.0.0 | Simulation and testing |
 | ScalaTest + ScalaCheck (`scalacheck-1-18`) | 3.2.19.0 | Unit tests and random tests |
 
-No separate simulator has to be installed: ChiselTest uses Treadle, a simulator that runs inside the JVM.
+No separate simulator is needed: ChiselTest uses Treadle a simulator that runs inside JVM.
 
 ## Running the project
 
@@ -52,15 +52,15 @@ Run all tests from the root of the repository:
 ```
 sbt testFull
 ```
-In sbt 2, `sbt test` only runs the tests that failed last time or whose code has changed since, so on an unchanged project it can say that 0 tests were run. `sbt testFull` always runs everything. On GitHub Actions every run starts from a clean copy, so `sbt test` runs everything there.
+In sbt 2, `sbt test` only runs tests failed on the last run or codes that has changed since, so if the project hasn't changed it will prompt 0 tests were run. `sbt testFull` always runs everything. On GitHub Actions every run starts from a clean copy, so `sbt test` runs everything there.
 
-Run only one test file, or only the tests in it whose name contains some text:
+Run single test file, or the tests in it whose name contains some text:
 ```
 sbt "testOnly AESEncryptSpec"
 sbt "testOnly AESCFBSpec -- -z NIST"
 ```
 
-By default the NIST Monte Carlo tests only run their first records, because they are slow (see [Testing](#testing)). To run all of them, set `AES_FULL_MCT=1` (in PowerShell: `$env:AES_FULL_MCT=1`) before starting sbt:
+By default only first records of the NIST Monte Carlo tests is run because it takes a lot of time. In order to run them all, set `AES_FULL_MCT=1` (in PowerShell: `$env:AES_FULL_MCT=1`) before starting sbt:
 ```
 AES_FULL_MCT=1 sbt testFull
 ```
@@ -117,7 +117,7 @@ The cipher goes into `KeyExpansion` module which turns it into all the round key
 Same core structure is used for encryption (`AESEncrypt`) and, with the inverse steps, for decryption (`AESDecrypt`). Around the core, a mode wrapper adds the logic for different operational modes.
 
 ### AES
-AES is a symmetric block cipher: the same key is used to encrypt and to decrypt. It always works on blocks of 128 bits (16 bytes), and the key can be 128, 192 or 256 bits long. The key length sets the number of rounds `Nr`:
+AES is a symmetric encryption algorithm. It works on blocks of 128 bits, with three key sizes(128, 192, 256). And key length determine the number of rounds `Nr` will be performed.
 
 | Version | Key length | Rounds (`Nr`) | Round keys |
 |---|---|---|---|
@@ -142,9 +142,7 @@ Each AES round is built from four steps. Every step is its own module with a `St
 | `MixColumns` | Multiplies every column with a fixed matrix in GF(2^8), using only shifts and XOR (`xtime`) | `InvMixColumns`, multiplies with the inverse matrix (14, 11, 13, 9) |
 | `AddRoundKey` | XORs the state with the round key | Itself, because XOR undoes itself |
 
-The S-box is not typed in by hand. `SBox` calculates the 256 values when the hardware is generated, from the definition in FIPS-197 (the inverse in GF(2^8) followed by an affine transformation), and a test compares it with the table printed in the standard. `InvSBox` is the same table turned around.
-
-Our first S-box looked bytes up with `VecInit(table)(index)`. The simulator evaluated this as a long chain of multiplexers, which made the AES tests very slow. Now the 256 values are packed into one 2048-bit constant and a byte is looked up by shifting it (`packed >> (index * 8)`). It gives the same 256 values, but it simulates much faster.
+Our inital S-box looked bytes up with `VecInit(table)(index)`. The simulator evaluated this as a long chain of multiplexers, which slowed down the test. Now the 256 values are packed into one 2048-bit constant and a byte is looked up by shifting it (`packed >> (index * 8)`). It gives the same 256 values, but in simulation it's much faster.
 #### Key expansion
 The `KeyExpansion` module turns the cypher key into `Nr + 1` round keys (11 for 128-AES), following FIPS-197 [^1]. 
 
@@ -161,11 +159,11 @@ It's tested with the FIPS-197 examples and with random keys against software mod
 
 The key size only changes the number of rounds (10, 12 or 14), so the same core works for all three key sizes. The round keys come from `KeyExpansion` and have to stay the same while a block is being encrypted.
 
-The core does not take a new block while it is busy, and the ciphertext stays on the output until it is taken (`out.ready`). A new block can be taken in the same cycle the result is taken, so blocks can follow each other without empty cycles. One block every `Nr + 1` cycles is about 11.6 bits per cycle for 128-AES. We chose one round per cycle as a trade-off: a fully unrolled design could encrypt one block per cycle, but it would need `Nr` copies of the round logic.
+Core won't take a new block while it is busy. The ciphertext wait on the output until it is taken. Next block can enter the same cycle when the result leaves so there are no empty cycles between blocks. One block every `Nr + 1` cycles, that is around 11.6 bits per cycle for the 128-AES. One round per cycle is a trade off, a fully unrolled design would encrypt one block every cycle but then it would need `Nr` copies of the round logic. It would be faster but also requires more hardware to implement.
 #### Decryption core
-`AESDecrypt` follows the Inverse Cipher in FIPS-197 [^1]. It has the same structure, timing and interface as the encryption core, but every step is replaced by its inverse and the round keys are used in reverse order.
+`AESDecrypt` follows the Inverse Cipher in FIPS-197 [^1]. It has the same structure but every step is inversed and the round keys are used in reverse order.
 
-Round 0 is `AddRoundKey` with the last round key. After that one round per cycle does `InvShiftRows`, `InvSubBytes`, `AddRoundKey` and `InvMixColumns`, and the last round skips `InvMixColumns`. Round `r` uses round key `Nr - r`. Because `KeyExpansion` gives all the round keys at once, using them in reverse needs no extra hardware, the core just picks them from the other end.
+Round 0 is `AddRoundKey` with the last round key. Following that, one cycle each round does `InvShiftRows`, `InvSubBytes`, `AddRoundKey` and `InvMixColumns`, and the last round skips `InvMixColumns`. Round `r` uses round key `Nr - r`. Because `KeyExpansion` gives all the round keys at once, using them in reverse needs no extra hardware, the core just picks them from the other end.
 
 FIPS-197 also describes an Equivalent Inverse Cipher, which keeps the same order of steps as encryption but needs `InvMixColumns` applied to the round keys. We chose the direct version, so both cores can use the round keys from `KeyExpansion` without changes.
 
@@ -178,8 +176,23 @@ ECB (Electronic Codebook) is AES without a mode around it: every 128-bit block i
 
 ECB is simple, but the same plaintext block always gives the same ciphertext block, so patterns in the data stay visible. This is why the other modes chain the blocks together with an IV. In our project ECB is mostly used to test the cores against the NIST ECB files.
 #### CBC
-CBC (Cipher Block Chaining) [^4] uses an initialization vector of 128 bits, to XOR with the first incomming plaintext state before encryption. Once encrypted this, ciphertext is then used to XOR the incomming second plaintext state, and so on. Thus, each encrypted state is used to further scramble the following state. To decrypt, the first ciphertext state is run through the decryption, and then XOR'ed with the initialization vector, and the first ciphertextstate is used to XOR with the second ciphertext state after it has been through the decryption algorithm, and so on.
+CBC (Cipher Block Chaining) [^4] fixes the main problem with ECB by chaining the blocks together. Before a plaintext block is encrypted it is XORed with the ciphertext of the block before it. The first block has nothing before it, so it is XORed with the IV instead:
+- Encrypt: `C_j = AES(P_j XOR C_j-1)`
+- Decrypt: `P_j = AES^-1(C_j) XOR C_j-1`
 
+where `C_-1 = IV`. This way the same plaintext block gives a different ciphertext depending on what came before it, so patterns are not visible anymore.
+
+Unlike CFB and OFB, decryption in CBC needs the real inverse cipher. That's why `AESCBC` has both an `AESEncrypt` and an `AESDecrypt` core, and they share the same `KeyExpansion`, so the round keys are only made once. The `decrypt` input selects which core gets the block and which output is used. It uses more hardware than the other modes, but there's no way around it for CBC.
+
+The module has two registers for the chaining:
+- `lastCipher` holds the newest ciphertext block. When encrypting it is written when the output is taken. When decrypting the ciphertext is the input, so it is written as soon as a block is accepted.
+- `chain` holds `C_j-1` for the block that is being decrypted, so it can be XORed onto the output of `AESDecrypt` at the end.
+
+When encrypting, the next block can be accepted in the same cycle as the output is taken. In that cycle `lastCipher` is not updated yet, so the output of `AESEncrypt` is used directly as `C_j-1` instead. Without this the second block would be chained with the old value.
+
+Every block takes `Nr + 1` cycles, like in the cores. When encrypting a block needs the ciphertext of the one before it, so only one block can be worked on at a time. Decryption could in theory be done in parallel, because all ciphertext blocks are already known, but we kept it one block at a time so both directions work the same and the module stays simple.
+
+For testing we used the example from NIST SP 800-38A (F.2.1 and F.2.2), random messages of 1 to 8 blocks compared with `AES/CBC/NoPadding` from `javax.crypto` for all three key sizes, and the NIST AESAVS files. Every random message starts with a new IV, so this also tests that the `first` flag works. There are also timing tests that check the `Nr + 1` cycles and that the chaining is still correct when the output is held for a while before it's taken.
 #### CFB
 CFB (Cipher Feedback) [^4] turns AES into a stream cipher. `AESCFB` keeps a 128-bit input block `I`, which starts as the IV. For every segment of `s` bits:
 1. `O = AES(I)`
@@ -192,7 +205,35 @@ Encryption and decryption only differ in which side is the ciphertext, so both d
 
 Every segment needs the ciphertext of the one before, so only one segment is worked on at a time. A segment takes `Nr + 1` cycles, and the next one can be taken in the same cycle the output is taken. For CFB8 this means one full AES encryption per byte, so it is 16 times slower than CFB128. Like in CBC and OFB, `key`, `iv` and `decrypt` are inputs, and a `first` flag on a segment starts a new message from the IV.
 #### OFB
-OFB (Output Feedback) [^4] functions by taking the initalization vector and putting it through the AES encryption, this output is then XOR'ed with the plaintext state to get the ciphertext state. The encrypted IV is then encrypted once again, the result being XOR'ed with the incomming second plaintext state, and so on. To decrypt, the IV is once again sent through the encryption for each state, the result being XOR'ed with the ciphertext state to get the plaintext.
+OFB (Output Feedback) [^4] also makes AES work like a stream cipher. We encrypt the IV, then encrypt the result again, and keep doing that for every block. This gives us the keystream. Each data block is XORed with one keystream block:
+- `O_j = AES(O_j-1)`, where `O_-1 = IV`
+- Encrypt: `C_j = P_j XOR O_j`
+- Decrypt: `P_j = C_j XOR O_j`
+
+The keystream only comes from the key and the IV, not from the data. So encrypting and decrypting are the same thing. That's why `AESOFB` has no `decrypt` input and only uses the encryption core.
+
+The module has two registers:
+- `keystream` holds the block that goes into AES next. At the start of a message it is the IV, after that it is the last AES output.
+- `data` holds the input block, so it can be XORed with the AES output at the end.
+
+The next block can go in the same cycle the output is taken. In that cycle `keystream` is not updated yet, so the AES output is used directly.
+
+Every block takes `Nr + 1` cycles. The keystream doesn't need the data, so it could be made before the data arrives. We didn't do this, to keep the module simple and the same as the other modes.
+
+For testing we used the example from NIST SP 800-38A (F.4.1), random messages of 1 to 8 blocks compared with `AES/OFB/NoPadding` from `javax.crypto` for all three key sizes, and the NIST AESAVS files. Timing tests check the `Nr + 1` cycles and that the output waits until `out.ready`. The Monte Carlo test is only run for 128-bit keys.
+### Interface (ready/valid)
+The cores (`AES`, `AESEncrypt`, `AESDecrypt`) and the mode modules all take data in and give data out with a ready/valid handshake. In Chisel this is `Decoupled`. `in` and `out` each have three signals:
+- `valid`: the sender has data on `bits`.
+- `ready`: the receiver can take it.
+- `bits`: the data itself.
+
+A block only moves when `valid` and `ready` are both high in the same cycle. In Chisel this is called `fire`.
+
+The core says `in.ready` when it is not busy and the last result has been taken. It is also ready in the cycle the last result is being taken, so the next block can go in right away. When a block is done, `out.valid` goes high and the result stays on `out.bits` until `out.ready` is high. If nobody takes the result, the core does not take a new block, so no data is lost.
+
+The other inputs, like `key`, `iv` and `decrypt`, are normal inputs and are not part of the handshake. They have to stay the same while a block or a message is being worked on.
+
+The mode modules use the same handshake. Their `in.bits` has the data block and the `first` flag, and `out.bits` is the result. Inside, they mostly pass the handshake on to the core. `AESCBC` sends it to the encryption or the decryption core, depending on `decrypt`.
 
 ### UART
 The UART implementation is the one provided in Martin Schoeberl's [Chisel book](https://www.imm.dtu.dk/~masca/chisel-book.html).
@@ -201,11 +242,11 @@ The UART implementation is the one provided in Martin Schoeberl's [Chisel book](
 The controller instantiates the correct AES module, depending on the provided key size and operating mode, and connects these to registers storing the received values from the UART. The controller also acts a state machine, interpreting the data received via the UART.
 
 ## Testing
-All modules are tested in simulation with ChiselTest and ScalaTest. Most test files use the same kinds of tests:
+All modules tested in simulation with ChiselTest and ScalaTest.
 
 - **Known answers**: the worked examples from FIPS-197 [^1] for the steps, `KeyExpansion` and the cores, and from NIST SP 800-38A [^4] for the modes.
 - **Random tests**: ScalaCheck makes random keys, IVs and data, and the hardware output is compared with a software model or with the AES that is built into Java (`javax.crypto`), which is an independent implementation.
-- **Timing tests**: they check that a block takes `Nr + 1` cycles, that nothing new is taken while the core is busy, and that the output is held until `out.ready`.
+- **Timing tests**: they check that a block takes `Nr + 1` cycles, that no new block is taken while the core is busy, and that the output is held until `out.ready`.
 - **NIST validation files**: the response files (`.rsp`) of the AESAVS [^2], stored in `src/test/resources/nist`. They are read by `NistVectors` in `AESReference.scala`, so testing a new mode is mostly writing a small driver for it. For every mode (ECB, CBC, CFB8, CFB128 and OFB) we run the GFSbox, KeySbox, VarTxt, VarKey and MMT files for all three key sizes, encrypting and decrypting. That is 2,138 test cases per mode.
 
 The NIST Monte Carlo tests chain 1000 encryptions per record, so a single wrong bit anywhere changes the result. They are slow in simulation, so by default only the first records are run (5 for ECB, 1 for the modes). Setting the environment variable `AES_FULL_MCT=1` runs all 100.
@@ -231,7 +272,7 @@ We use GitHub CI to run all tests every time someone pushes new code or creates 
 Instead of writing fixed hardware, we created generators with different parameters. This allowed us to use the same code for all AES versions and test different configurations more easily. We also made the simulation faster, by putting the S-box into one constant, the tests became around 400 times faster.
 
 ## Use of AI/LLM tools
-Generative AI tools were used as a coding assistant and technical advisor, for example to explain parts of AES specification and suggest Chisel constructs. All AI generated sugestions were reviewed first by the group members.
+Generative AI tools (Claude Code, ChatGPT) were used as a coding assistant and technical advisor, for example to explain parts of AES specification and suggest Chisel constructs. LLMs were used to assist in writing this README. All AI generated suggestions and text were reviewed and verified first by the group members.
 
 ## Remaining uncertainties and future work
 The clock division could be implemented in Chisel, to allow for a specification of the provided clock, and required clock or clock division. This would allow for all of the functionality to be generated. But for the purposes of this project we found it easier to write the clockdivider by hand.
