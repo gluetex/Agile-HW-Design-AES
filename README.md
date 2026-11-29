@@ -46,7 +46,6 @@ Everything else is downloaded by sbt the first time the project is built, with t
 No separate simulator has to be installed: ChiselTest uses Treadle, a simulator that runs inside the JVM.
 
 ## Running the project
-TODO
 
 ### Running the tests
 Run all tests from the root of the repository:
@@ -70,10 +69,46 @@ sbt 2 keeps a server running in the background, and the server keeps the environ
 The test files are in `src/test/scala`. Each module has its own test file named after it, for example `SubBytesSpec` for `SubBytes`, `AESDecryptSpec` for `AESDecrypt` and `AESCFBSpec` for `AESCFB`. `AESSpec` tests `KeyExpansion` and `AESEncrypt` together, and `AESReference.scala` holds the software models and the reader for the NIST files.
 
 ### Generating Verilog
-TODO
+By running the project using `sbt run`, a system verilog file is generated, with the chosen key size and operating mode.
+
+The project is run by
+```
+sbt run <key size> <operating mode> <frequency> <baud rate>
+```
+The key size and operating mode are required, and accepted inputs are
+
+Key size:
+- 128
+- 192
+- 256
+
+Operating modes:
+- ECB
+- CFB
+- CBC8
+- CBC128
+- OFB
+
+The frequency and Baud rate are optional values, that are at standard set to 100MHz and 115200 respectively. These standard values are also used if the input for the frequency and Baud rate are input as less than one.
+
+When using a Basys 3 board, we found that we needed to divide the clock by 4 to get a 25MHz clock. Out input to generate a verilog file for AES-128 operating in ECB mode, suitable for use on the Basys 3 board was thus
+```
+sbt run 128 ECB 25000000 38400
+```
+
+The divide by 4 clock divider was implemented in system verilog, and used as the clock input to the generated system verilog code. The clock divider is not provided here, as its relevance is dependent on the FPGA specifics.
 
 ### Running on the FPGA
-TODO
+Using the verilog file, synthesize and implement it on an FPGA of your choice, using a tool such as Vivado. The only input and output required by the generated verilog module, is the `clock` and the 1 bit input/outputs for the UART, `io_txd` and `io_rxd`.
+
+To send data to the FPGA, we have defined the following protocol
+| Field | Size | Description |
+|---|---:|---|
+| Header | 1 byte | Operation type: `0x00` for encryption or `0x01` for decryption. |
+| NumberOfStates | 4 bytes | Total number of 128-bit AES states to be transmitted. |
+| Key | 16, 24, or 32 bytes | Encryption key. The size is determined by the AES key size configured in the Chisel generator (AES-128, AES-192, or AES-256). |
+| IV (optional) | 16 bytes | Initialization Vector used for modes other than ECB. Omitted when using ECB mode. |
+| Data | n * 16 bytes | Input data to be encrypted or decrypted, where n is the value specified by `NumberOfStates`. |
 
 ## Implementation details
 ### Overview
@@ -137,13 +172,14 @@ FIPS-197 also describes an Equivalent Inverse Cipher, which keeps the same order
 Besides the NIST files, one test connects `KeyExpansion`, `AESEncrypt` and `AESDecrypt` in a row and checks that random blocks come out unchanged for all three key sizes.
 
 ### Operating modes
-TODO
+
 #### ECB
 ECB (Electronic Codebook) is AES without a mode around it: every 128-bit block is encrypted on its own with the same key. There is no separate ECB module, the cores are used directly (`AES` is `KeyExpansion` and `AESEncrypt` together).
 
 ECB is simple, but the same plaintext block always gives the same ciphertext block, so patterns in the data stay visible. This is why the other modes chain the blocks together with an IV. In our project ECB is mostly used to test the cores against the NIST ECB files.
 #### CBC
-TODO
+CBC (Cipher Block Chaining) [^4] uses an initialization vector of 128 bits, to XOR with the first incomming plaintext state before encryption. Once encrypted this, ciphertext is then used to XOR the incomming second plaintext state, and so on. Thus, each encrypted state is used to further scramble the following state. To decrypt, the first ciphertext state is run through the decryption, and then XOR'ed with the initialization vector, and the first ciphertextstate is used to XOR with the second ciphertext state after it has been through the decryption algorithm, and so on.
+
 #### CFB
 CFB (Cipher Feedback) [^4] turns AES into a stream cipher. `AESCFB` keeps a 128-bit input block `I`, which starts as the IV. For every segment of `s` bits:
 1. `O = AES(I)`
@@ -156,14 +192,13 @@ Encryption and decryption only differ in which side is the ciphertext, so both d
 
 Every segment needs the ciphertext of the one before, so only one segment is worked on at a time. A segment takes `Nr + 1` cycles, and the next one can be taken in the same cycle the output is taken. For CFB8 this means one full AES encryption per byte, so it is 16 times slower than CFB128. Like in CBC and OFB, `key`, `iv` and `decrypt` are inputs, and a `first` flag on a segment starts a new message from the IV.
 #### OFB
-TODO
-### Interface (ready/valid)
+OFB (Output Feedback) [^4] functions by taking the initalization vector and putting it through the AES encryption, this output is then XOR'ed with the plaintext state to get the ciphertext state. The encrypted IV is then encrypted once again, the result being XOR'ed with the incomming second plaintext state, and so on. To decrypt, the IV is once again sent through the encryption for each state, the result being XOR'ed with the ciphertext state to get the plaintext.
 
 ### UART
-TODO
+The UART implementation is the one provided in Martin Schoeberl's [Chisel book](https://www.imm.dtu.dk/~masca/chisel-book.html).
 
 ### Controller
-TODO
+The controller instantiates the correct AES module, depending on the provided key size and operating mode, and connects these to registers storing the received values from the UART. The controller also acts a state machine, interpreting the data received via the UART.
 
 ## Testing
 All modules are tested in simulation with ChiselTest and ScalaTest. Most test files use the same kinds of tests:
@@ -178,13 +213,15 @@ The NIST Monte Carlo tests chain 1000 encryptions per record, so a single wrong 
 All tests run on GitHub Actions with `sbt test`. The whole suite takes about 20 minutes, mostly because the simulator calculates every signal again in every clock cycle, also `KeyExpansion`, even when the key does not change.
 
 ## Results
-TODO
+From our extensive test suite, we know that the encryption and decryption works as detailed in the relevant specifications. By testing on an FPGA, we also know that we are able to send data back and forth to do the encryption on the FPGA. While the need to divide the clock is not ideal, we are overall satisfied with the project.
 
 ### Resource usage
-TODO
-
-### Timing and throughput
-TODO
+Using the Vivado synthesis tool we obtained the following number of Look Up Tables used for each generated file:
+|  | ECB | CBC | CFB8 | CFB128 | OFB |
+|---|---:|---:|---:|---:|---:|
+| AES-128 | 5475 | 5865 | 4068 | 4224 | 4223 |
+| AES-192 | 5306 | 5836 | 3952 | 4108 | 4107 |
+| AES-256 | 6103 | 6623 | 4699 | 4857 | 4854 |
 
 ## Agile development process
 We built the design step by step. First, we made each AES operation separately, like ShiftRows, SubBytes, MixColumns, AddRoundKey and their inverse versions. We also tested each module on its own to make sure everything worked correctly. After that, we connected all the modules to create the full encryption and decryption cores. In the end, we added the different operating modes one by one.
@@ -197,7 +234,7 @@ Instead of writing fixed hardware, we created generators with different paramete
 Generative AI tools were used as a coding assistant and technical advisor, for example to explain parts of AES specification and suggest Chisel constructs. All AI generated sugestions were reviewed first by the group members.
 
 ## Remaining uncertainties and future work
-TODO
+The clock division could be implemented in Chisel, to allow for a specification of the provided clock, and required clock or clock division. This would allow for all of the functionality to be generated. But for the purposes of this project we found it easier to write the clockdivider by hand.
 
 ## Sources
 [^1]: National Institute of Standards and Technology (NIST). Advanced Encryption Standard (AES). [DOI](https://doi.org/https://doi.org/10.6028/NIST.FIPS.197-upd1)
