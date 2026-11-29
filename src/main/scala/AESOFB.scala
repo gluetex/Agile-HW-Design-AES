@@ -18,6 +18,7 @@ class AESOFB(val keySize: Int = 128) extends Module {
 
   val aes = Module(new AES(keySize))
   aes.io.key := io.key
+  aes.io.decrypt := false.B
 
   val keystream = Reg(UInt(128.W)) //the last keystream block
   val data = Reg(UInt(128.W))      //the data block we are working on

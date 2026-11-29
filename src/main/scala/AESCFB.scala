@@ -34,6 +34,7 @@ class AESCFB(val keySize: Int = 128, val segmentSize: Int = 128) extends Module 
 
   val aes = Module(new AES(keySize))
   aes.io.key := io.key
+  aes.io.decrypt := false.B
 
   val block = Reg(UInt(128.W))   //I of the segment being worked on, the next I once its output is taken
   val segment = Reg(UInt(s.W))   //input of the segment being worked on
